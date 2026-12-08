@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101310"><title>Framekeep · Video downloader</title><link rel="stylesheet" href="/assets/style.css"><script defer src="/assets/site.js"></script></head>
+<body><header><a class="brand" href="/"><span class="mark" aria-hidden="true">↓</span> Framekeep</a><a href="/contact">Contact ↗</a></header>
+<main><section class="intro"><h1>Save a video.</h1><p>Choose a video quality or save just the audio.</p></section>
+<form id="preview" class="card"><label for="url">YouTube link</label><input id="url" type="url" maxlength="2048" placeholder="https://youtu.be/…" required autocomplete="off">
+<label class="check"><input type="checkbox" id="permission" required> I have permission to download this video.</label>
+<div id="challenge"></div><button id="inspect" disabled>Preview video <span>→</span></button></form>
+<p id="notice" role="status" aria-live="polite"></p>
+<section id="result" class="card" hidden><div class="summary"><img id="thumb" alt="" referrerpolicy="no-referrer"><div><h2 id="title"></h2><p id="author"></p></div></div>
+<label for="format">Save as</label><select id="format"><option>MP4</option><option>MKV</option><option>MP3</option><option>M4A</option></select>
+<label for="quality">Quality and estimated size</label><select id="quality"></select><button id="start">Prepare download <span>↓</span></button></section>
+<section id="job" class="card" hidden><h2 id="phase">Queued</h2><progress id="progress" max="100"></progress><p id="stats"></p><a class="button" id="save" hidden>Download file ↓</a></section></main>
+<footer><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/copyright">Copyright takedown</a><a href="/contact">Contact</a></footer></body></html>

@@ -2,5 +2,7 @@
 !requirements.txt
 !app/
 !app/*.py
+!app/static/
+!app/static/*
 !tests/
 !tests/*.py

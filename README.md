@@ -1,63 +1,89 @@
-# YouTube downloader · Stage 1
+# Framekeep · Public YouTube downloader
 
-Private VPS compatibility checkpoint. The API exposes GET /healthz. A separate operator command checks public video metadata from the same container that will run yt-dlp. It prints the title, channel, duration in seconds, thumbnail URL and accessible video heights. It does not save media. The site has no public download endpoint at this stage.
+FastAPI serves a mobile-first interface and a single media worker. Redis runs privately over a Unix socket in the same container for a one-App EasyPanel deployment. Only the worker and two bounded previews contact YouTube. The operator can supply a server-side cookie file. Visitors never upload cookies or sign in.
 
-## Files
+## Deploy on your existing EasyPanel App
 
-- app/main.py — FastAPI health endpoint
-- app/source.py — canonical YouTube URLs and public-video checks
-- app/probe.py — bounded metadata probe
-- app/__init__.py — Python package marker
-- tests/test_source.py — validation and metadata tests
-- requirements.txt — API dependencies
-- Dockerfile, .dockerignore — Python, yt-dlp, EJS, Deno and FFmpeg image
-- compose.yaml, .env.example — local-only deployment configuration
-- README.md — deployment and test instructions
+1. Use GitHub source **Shivayt007/YouTube-downloader-**, branch **main**, build path **/**, Dockerfile builder, path **Dockerfile**. Leave Start Command empty and replicas at **1**. The image includes Python, yt-dlp with its matching EJS package, Deno, Redis and FFmpeg.
+2. Under **Domains**, point the downloader's own HTTPS hostname to container port **8000** using HTTP internally. Use the downloader hostname for PUBLIC_HOST, not your admin panel hostname. Use EasyPanel's existing ingress for TLS. Leave host port publishing disabled. Configure DNS directly to the VPS for the instructions below.
+3. Under **Mounts/Storage**, add a named volume at **/data**. This holds queue state, the IP hashing key, temporary media and the blocklist. The container runs as UID/GID 10001. A new Docker named volume inherits the image directory ownership; an existing bind directory must be writable by 10001.
+4. Add a private file mount at **/run/secrets/youtube-cookies.txt** containing the operator's YouTube cookies in Netscape cookies.txt format. Use the secret/file mount editor in the panel if available, or bind-mount a private file from the VPS read-only at that path. For a host bind file use ownership 10001:10001 and mode 0400. Keep the file out of GitHub, logs and chat. The worker makes a per-operation private temporary copy. Use an operator account whose loss you can tolerate. YouTube may still reject requests and may restrict the account.
+5. In Cloudflare Turnstile create a widget for the exact downloader hostname, choose Managed and keep pre-clearance off. Set these **Environment** fields:
 
-## VPS with Docker Compose
+| Name | Value |
+| --- | --- |
+| PUBLIC_HOST | Bare downloader hostname, without scheme, port or slash |
+| CONTACT_EMAIL | Monitored takedown and support address |
+| TURNSTILE_SITE_KEY | Widget site key |
+| TURNSTILE_SECRET | Widget secret key |
+| YOUTUBE_COOKIE_FILE | /run/secrets/youtube-cookies.txt |
+| TRUSTED_PROXY_CIDRS | Exact IP of the EasyPanel ingress on the app-facing network with /32 for IPv4 or /128 for IPv6 |
 
-Extract the ZIP and open a terminal inside youtube-downloader. Docker Engine with the Compose plugin must be installed.
+   To find the ingress, use the **VPS host** terminal: run `docker ps --format '{{.Names}}'` and identify the running Traefik and app containers. For each name run `docker inspect --format '{{range $k,$v := .NetworkSettings.Networks}}{{println $k $v.IPAddress}}{{end}}' CONTAINER` with CONTAINER replaced by its actual name. Choose the ingress IP on the common network. A Swarm ingress path may present a different immediate peer. To identify the actual source, observe the app-facing connection on the host while opening the domain. Trust only verified ingress peers that sanitize forwarded headers; never trust the whole Internet. Keep the application inaccessible directly. Recheck after proxy/network changes. Without a trusted hop, all users behind that proxy share its quotas. Additional CDN proxies require their own verified trust configuration.
+6. Click **Deploy**, then open the downloader domain. Paste a permitted public YouTube link, confirm permission, complete Turnstile, preview and choose an output. /healthz reports API, Redis and worker health. Files appear after processing and expire after 30 minutes. Add an EasyPanel health check for /healthz if available.
+
+The four required environment values are operator-specific. A missing value fails startup with its name. The IP hashing key is created on the persistent volume. To refresh cookies replace the private mount contents, redeploy if the mount mechanism requires it, and keep the same path. The next new child process reads the current file.
+
+**Environment-only cookie option for EasyPanel.** If your panel has no file-mount editor, leave YOUTUBE_COOKIE_FILE empty and set YOUTUBE_COOKIES_B64 to the single-line Base64 encoding of your Netscape cookies.txt export. Generate it locally on Windows with PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path .\cookies.txt).Path)) | Set-Clipboard`. Paste it only into the private EasyPanel Environment field, save and deploy. Base64 is reversible and must be protected like the original cookie file. The mounted file takes priority when both are set.
+
+## Standalone VPS with Compose and Caddy
+
+Use a Linux VPS with Docker Engine and Compose, DNS pointing directly to it, and inbound TCP 80/443. Clone the repository and run from its root:
 
 ```sh
 cp .env.example .env
+chmod 600 .env
+mkdir -p secrets
+```
+
+Fill the four required fields in .env. To enable cookies, place the exported file in secrets/youtube-cookies.txt, set its ownership/permissions as above, and set YOUTUBE_COOKIE_FILE=/run/secrets/youtube-cookies.txt. Leave the field empty for anonymous operation. Start with:
+
+```sh
 docker compose up -d --build
-docker compose exec api python -m unittest discover -s tests -v
-curl -fsS http://127.0.0.1:8180/healthz
+docker compose logs --tail=80 api caddy
 ```
 
-Expect four passing tests and {"status":"ok","stage":1}. A successful build also checks Python dependency compatibility, the EJS import, Deno, FFmpeg and ffprobe. To test YouTube access from the deployed container, paste a link to a public, completed video you have permission to download.
+Caddy obtains HTTPS automatically, replaces the forwarded IP with the immediate client address and reaches the API on a private network. Only Caddy publishes ports. The configured subnet must be available on your host. If you change it, also change Caddy's static address and the API trust setting.
+
+## Processing and limits
+
+The server validates and rebuilds every submitted URL using its YouTube video ID. It checks public availability, live status, age restriction and duration at preview and again before downloading. The visitor selects an opaque format choice from a short-lived preview. Video entries show available non-DRM formats with usable audio, source resolution, codec, fps and estimated size. MP4 and MKV preserve source codecs by remuxing compatible streams; player support varies by codec. MP3 supports 128/192/320 kbps and M4A uses AAC at 192 kbps. Format availability and source sizes may change, and container overhead can change final size.
+
+Defaults are 6 preview attempts/minute/IP, 5 accepted jobs/day/IP (UTC), 12 waiting jobs, one worker, 60 minutes/video, 512 MiB/file and 3072 MiB/media with a 512 MiB free-space reserve. See .env.example for overrides. Queue admission consumes the preview ticket and daily quota atomically. Processing checks disk usage repeatedly and aborts oversized jobs; these polling limits can overshoot between checks. Provision a filesystem quota or dedicated volume for a hard physical storage ceiling. Interrupting a running job marks it failed on restart. Waiting jobs are persisted in Redis with AOF. One app replica per volume is required.
+
+Progress describes the current input stream. Merging/encoding may have no ETA. Download/status links use random 256-bit bearer tokens. Refreshing the page with its job fragment restores job status. The API enforces link expiry at 30 minutes and a background sweep removes expired media; startup also sweeps after downtime. A transfer already in progress can finish. Quota hashes are salted; app access logging is disabled. Configure your proxy's log retention separately.
+
+## Blocking a video
+
+Add its video ID to BLOCKED_VIDEO_IDS (comma-separated) and redeploy, or add a video ID or canonical URL on its own line in /data/blocklist.txt. The file is read for each preview, admission, worker start, status and download. Active blocked jobs lose public access immediately and any completed media is swept. To add an ID from the EasyPanel App shell:
 
 ```sh
-read -r -p "Public YouTube video URL: " VIDEO_URL
-docker compose exec api python -m app.probe --permission-confirmed "$VIDEO_URL"
+printf 'Video ID to block: '
+read -r VIDEO_ID
+printf '%s\n' "$VIDEO_ID" >> /data/blocklist.txt
 ```
 
-Success prints JSON with a nonempty heights array. If the extractor reports a sign-in requirement, HTTP 403 or another failure, report the error line. Do not supply cookies. To stop the checkpoint run `docker compose down`.
+## Tests and updates
 
-## EasyPanel
+Run `python -m unittest discover -s tests -v` inside the image. For Compose use `docker compose exec api python -m unittest discover -s tests -v`. Local tests cover URL handling, visibility, format selection, IP trust and media conversion. A successful health check does not demonstrate YouTube session acceptance. A live download requires your domain, Turnstile credentials, reachable YouTube and usable source formats.
 
-Push the extracted files to your repository with Dockerfile at its root. Create an App service, select that repository and branch as its source and Dockerfile as its build method. Deploy without adding a public domain. The internal port is 8000. In the app service console, run:
+To update yt-dlp, select an upstream release, change YTDLP_VERSION in .env for Compose or the Dockerfile ARG default for EasyPanel, rebuild and redeploy. Install yt-dlp[default] together so its EJS package stays compatible. Roll back to the previous image or version if necessary.
 
-```sh
-python -m unittest discover -s tests -v
-python -c "from urllib.request import urlopen; print(urlopen('http://127.0.0.1:8000/healthz').read().decode())"
-printf 'Public YouTube video URL: '
-read -r VIDEO_URL
-python -m app.probe --permission-confirmed "$VIDEO_URL"
-```
-
-## Updating yt-dlp
-
-Use the upstream stable release tag as YTDLP_VERSION in .env for Compose, or change the Dockerfile ARG default for an EasyPanel Dockerfile build. Rebuild the image, run the four tests, then repeat the live probe before using the new version. Pip resolves the matched yt-dlp-ejs package via the default extra. To roll back, restore the previous version and rebuild.
-
-- https://github.com/yt-dlp/yt-dlp/releases/latest
+- https://github.com/yt-dlp/yt-dlp/releases
 - https://github.com/yt-dlp/yt-dlp/wiki/EJS
-- https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide
+- https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies
+- https://developers.cloudflare.com/turnstile/get-started/server-side-validation/
 
-## Next checkpoints
+## Files
 
-2. Protected preview, quality and size estimates, permission confirmation, blocklist, Turnstile and IP limits.
-3. Redis jobs, quotas, conversion, progress, resource limits, expiring links and cleanup.
-4. Mobile interface, policy and contact pages, HTTPS proxy, deployment and end-to-end tests.
-
-Stop after the Stage 1 probe and report the result before continuing.
+| Path | Purpose |
+| --- | --- |
+| app/main.py | Public API, Turnstile, IP limits, tickets, status, file and policy routes |
+| app/jobs.py | Redis lifecycle, atomic admission, worker, expiry and subprocess limits |
+| app/media.py, app/catalog.py | Cookie-scoped extraction, format catalogue and FFmpeg |
+| app/settings.py, app/source.py | Deployment settings, IP trust, blocklist and URL validation |
+| app/probe.py | Legacy anonymous operator-only Stage 1 metadata probe |
+| app/static/ | HTML, CSS and browser JavaScript for downloader and policy pages |
+| tests/ | Python test suite |
+| Dockerfile, compose.yaml, Caddyfile | EasyPanel and standalone deployment |
+| .env.example, requirements.txt | Configuration and Python dependencies |
