@@ -1,0 +1,13 @@
+services:
+  api:
+    build:
+      context: .
+      args:
+        YTDLP_VERSION: ${YTDLP_VERSION:-2026.12.06}
+    ports:
+      - "127.0.0.1:${LOCAL_PORT:-8180}:8000"
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
