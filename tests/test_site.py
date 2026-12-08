@@ -99,3 +99,12 @@ class WebsiteTests(unittest.TestCase):
                     self.assertEqual(any(s["codec_type"]=="video" for s in streams),kind in ("mp4","mkv"))
                     if kind=="mp3":
                         self.assertEqual(int(streams[0]["bit_rate"]), int(label.split()[2])*1000)
+
+class MinimalSettingsTests(unittest.TestCase):
+    def test_host_only_with_empty_volume(self):
+        from app.main import config
+        with tempfile.TemporaryDirectory() as folder, patch.object(cfg, "DATA", Path(folder)), patch.dict(
+                os.environ, {"PUBLIC_HOST":"video.example.org"}, clear=True), patch.object(cfg, "PROXIES", []):
+            cfg.check_settings()
+            self.assertIsNone(config()["siteKey"])
+            self.assertIsNone(config()["contact"])

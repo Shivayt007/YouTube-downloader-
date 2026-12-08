@@ -67,7 +67,7 @@ def health():
 
 @app.get("/api/config")
 def config():
-    return {"siteKey":os.environ["TURNSTILE_SITE_KEY"], "contact":os.environ["CONTACT_EMAIL"],
+    return {"siteKey":os.getenv("TURNSTILE_SITE_KEY"), "contact":os.getenv("CONTACT_EMAIL"),
             "maxMinutes":cfg.MAX_DURATION//60, "maxMB":cfg.MAX_BYTES//1024**2}
 
 
@@ -96,7 +96,26 @@ def throttle(key, maximum):
         raise HTTPException(429, "Too many requests. Try again in one minute.")
 
 
+@app.get("/api/challenge")
+def challenge(request: Request):
+    if os.getenv("TURNSTILE_SECRET"):
+        raise HTTPException(404)
+    _, key = identify(request)
+    throttle("challenge:"+key, 12)
+    a, b = secrets.randbelow(40)+5, secrets.randbelow(40)+5
+    nonce = secrets.token_urlsafe(24)
+    jobs.redis.set("challenge:"+key+":"+nonce, str(a+b), ex=300)
+    return {"id": nonce, "question": f"What is {a} + {b}?"}
+
+
 def verify(token, addr):
+    if not os.getenv("TURNSTILE_SECRET"):
+        nonce, _, answer = token.partition(":")
+        if re.fullmatch(r"[A-Za-z0-9_-]{32}", nonce):
+            expected = jobs.redis.getdel("challenge:"+cfg.anonymous_key(addr)+":"+nonce)
+            if expected is not None and answer == expected:
+                return
+        raise HTTPException(403, "Answer the new verification question and try again.")
     body = urlencode(dict(secret=os.environ["TURNSTILE_SECRET"], response=token, remoteip=addr)).encode()
     try:
         with urlopen("https://challenges.cloudflare.com/turnstile/v0/siteverify", data=body, timeout=8) as r:

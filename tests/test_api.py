@@ -78,3 +78,21 @@ class Routes(unittest.TestCase):
             self.assertEqual(asyncio.run(request("/download/"+job))[0],410)
             main.jobs.clean()
             self.assertFalse(directory.exists())
+
+    def test_local_question_is_bound_and_single_use(self):
+        from fastapi import HTTPException
+        store = {}
+        fake = MagicMock()
+        fake.set.side_effect = lambda k,v,ex: store.update({k:v})
+        fake.getdel.side_effect = lambda k: store.pop(k,None)
+        fake.eval.return_value = 1
+        with patch.dict(os.environ, {"IP_HASH_SECRET":"x"*32}, clear=True), patch.object(main.jobs,"redis",fake):
+            code, body = asyncio.run(request("/api/challenge"))
+            self.assertEqual(code,200)
+            nonce = json.loads(body)["id"]
+            token = nonce+":"+next(iter(store.values()))
+            with self.assertRaises(HTTPException):
+                main.verify(token,"192.0.2.1")
+            main.verify(token,"127.0.0.1")
+            with self.assertRaises(HTTPException):
+                main.verify(token,"127.0.0.1")

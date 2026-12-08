@@ -1,9 +1,30 @@
 const el = id => document.getElementById(id);
 let preview, token, widget, busy = false, timer;
 const tell = message => { el("notice").textContent = message; };
+let localVerification = false;
+async function loadQuestion() {
+  const parent = el("challenge");
+  parent.replaceChildren();
+  try {
+    const {id, question} = await api("/api/challenge");
+    const label = document.createElement("label");
+    label.textContent = question;
+    const input = document.createElement("input");
+    input.inputMode = "numeric";
+    input.required = true;
+    input.autocomplete = "off";
+    input.oninput = () => {
+      token = input.value.trim() ? id + ":" + input.value.trim() : "";
+      el("inspect").disabled = busy || !token;
+    };
+    label.append(input);
+    parent.append(label);
+  } catch (error) { tell(error.message + " Refresh to try again."); }
+}
 function resetWidget() {
   token = "";
   el("inspect").disabled = true;
+  if (localVerification) loadQuestion();
   if (widget !== undefined) turnstile.reset(widget);
 }
 async function api(path, data) {
@@ -93,6 +114,7 @@ async function track() {
 window.addEventListener("hashchange", track);
 track();
 api("/api/config").then(config => {
+  if (!config.siteKey) { localVerification = true; loadQuestion(); return; }
   window.renderChallenge = () => {
     widget = turnstile.render("#challenge", {sitekey:config.siteKey, theme:"dark", size:"flexible", action:"preview",
       callback:value => { token = value; el("inspect").disabled = busy; },

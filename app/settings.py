@@ -66,13 +66,15 @@ def check_settings():
             with os.fdopen(os.open(secret_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as stream:
                 stream.write(secrets.token_hex(32))
         os.environ["IP_HASH_SECRET"] = secret_path.read_text().strip()
-    for name in ("PUBLIC_HOST", "CONTACT_EMAIL", "TURNSTILE_SITE_KEY", "TURNSTILE_SECRET", "IP_HASH_SECRET"):
+    for name in ("PUBLIC_HOST",):
         if not os.getenv(name, "").strip():
             raise RuntimeError(f"Set {name} in the deployment environment.")
     if len(os.environ["IP_HASH_SECRET"]) < 32:
         raise RuntimeError("IP_HASH_SECRET requires at least 32 characters.")
-    if not re.fullmatch(r"[a-zA-Z0-9.-]+", os.environ["PUBLIC_HOST"]) or not re.fullmatch(
-            r"[\w.+-]+@[\w.-]+\.[\w-]+", os.environ["CONTACT_EMAIL"]):
+    if bool(os.getenv("TURNSTILE_SITE_KEY")) != bool(os.getenv("TURNSTILE_SECRET")):
+        raise RuntimeError("Configure both Turnstile keys together or leave both empty.")
+    if not re.fullmatch(r"[a-zA-Z0-9.-]+", os.environ["PUBLIC_HOST"]) or (os.getenv("CONTACT_EMAIL") and not re.fullmatch(
+            r"[\w.+-]+@[\w.-]+\.[\w-]+", os.environ["CONTACT_EMAIL"])):
         raise RuntimeError("Check PUBLIC_HOST and CONTACT_EMAIL.")
     if min(MAX_BYTES, MAX_DISK, RESERVE, MAX_DURATION, JOB_TIMEOUT) <= 0:
         raise RuntimeError("Resource limits must be positive.")
