@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 
+from app.media import cookie_copy
 from app.source import canonical_url, summarize
 
 
@@ -14,12 +15,14 @@ def main() -> int:
     args = parser.parse_args()
     try:
         url = canonical_url(args.url)
-        result = subprocess.run(
-            [sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-plugin-dirs",
-             "--no-playlist", "--no-cache-dir", "--socket-timeout", "15",
-             "--retries", "1", "--dump-single-json", "--", url],
-            capture_output=True, text=True, timeout=90,
-        )
+        with cookie_copy() as cookies:
+            cookie_args = ["--cookies", cookies] if cookies else []
+            result = subprocess.run(
+                [sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-plugin-dirs",
+                 "--no-playlist", "--no-cache-dir", "--socket-timeout", "15",
+                 "--retries", "1", "--dump-single-json", *cookie_args, "--", url],
+                capture_output=True, text=True, timeout=90,
+            )
         if result.returncode:
             print(result.stderr.strip()[-2000:] or "YouTube metadata lookup failed.", file=sys.stderr)
             return 1

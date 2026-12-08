@@ -15,7 +15,7 @@ MAX_DISK = int(os.getenv("MAX_MEDIA_MB", "3072")) * 1024**2
 RESERVE = int(os.getenv("MIN_FREE_MB", "512")) * 1024**2
 MAX_DURATION = int(os.getenv("MAX_DURATION_MIN", "60")) * 60
 JOB_TIMEOUT = int(os.getenv("JOB_TIMEOUT_MIN", "30")) * 60
-PROXIES = [ipaddress.ip_network(s.strip()) for s in os.getenv("TRUSTED_PROXY_CIDRS", "").split(",") if s.strip()]
+PROXIES = []
 
 
 def client_ip(peer, forwarded, networks=None):
@@ -51,6 +51,14 @@ def blocked(url):
 
 
 def check_settings():
+    (DATA / "cookies").mkdir(mode=0o700, parents=True, exist_ok=True)
+    config = DATA / "config"
+    config.mkdir(mode=0o700, exist_ok=True)
+    for name in ("CONTACT_EMAIL", "TURNSTILE_SITE_KEY", "TURNSTILE_SECRET", "TRUSTED_PROXY_CIDRS"):
+        source = config / name
+        if not os.getenv(name) and source.is_file():
+            os.environ[name] = source.read_text().strip()
+    PROXIES[:] = [ipaddress.ip_network(s.strip()) for s in os.getenv("TRUSTED_PROXY_CIDRS", "").split(",") if s.strip()]
     if not os.getenv("IP_HASH_SECRET"):
         DATA.mkdir(parents=True, exist_ok=True)
         secret_path = DATA / ".ip-secret"

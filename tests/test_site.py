@@ -46,6 +46,35 @@ class WebsiteTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), cookie)
             self.assertFalse(path.exists())
 
+    def test_automatic_cookie_rotation(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(cfg, "DATA", Path(folder)), patch.dict(
+                os.environ, {"YOUTUBE_COOKIE_FILE": "", "YOUTUBE_COOKIES_B64": ""}):
+            with cookie_copy() as missing:
+                self.assertIsNone(missing)
+            source = Path(folder) / "cookies" / "cookies.txt"
+            source.parent.mkdir()
+            for value in ("first", "rotated"):
+                source.write_text(value)
+                with cookie_copy() as name:
+                    self.assertEqual(Path(name).read_text(), value)
+                    self.assertNotEqual(Path(name), source)
+            source.unlink()
+            with cookie_copy() as missing:
+                self.assertIsNone(missing)
+
+    def test_host_only_environment(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(cfg, "DATA", Path(folder)), patch.dict(
+                os.environ, {"PUBLIC_HOST":"video.example.org"}, clear=True), patch.object(cfg, "PROXIES", []):
+            config = Path(folder) / "config"
+            config.mkdir()
+            for key, value in dict(CONTACT_EMAIL="support@example.org", TURNSTILE_SITE_KEY="site",
+                                   TURNSTILE_SECRET="secret", TRUSTED_PROXY_CIDRS="10.1.1.1/32").items():
+                (config / key).write_text(value)
+            cfg.check_settings()
+            self.assertTrue((Path(folder) / "cookies").is_dir())
+            self.assertEqual(os.environ["TURNSTILE_SITE_KEY"], "site")
+            self.assertEqual(cfg.client_ip("10.1.1.1", "192.0.2.1"), "192.0.2.1")
+
     def test_blocklist(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(cfg, "DATA", Path(tmp)):
             (Path(tmp)/"blocklist.txt").write_text(URL)

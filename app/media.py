@@ -11,6 +11,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from app import settings
 from app.catalog import catalog, public_video
 from app.settings import MAX_BYTES, MAX_DURATION, blocked
 from app.source import canonical_url
@@ -22,6 +23,10 @@ def cookie_copy():
     with tempfile.TemporaryDirectory() as folder:
         path = None
         encoded = os.getenv("YOUTUBE_COOKIES_B64")
+        if not source and not encoded:
+            uploaded = settings.DATA / "cookies" / "cookies.txt"
+            if uploaded.is_file():
+                source = uploaded
         if source or encoded:
             path = Path(folder) / "cookies.txt"
             if source:
